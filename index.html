@@ -1113,12 +1113,13 @@ document.addEventListener('pointerdown',e=>{
 },{passive:true});
 
 /* ---------- camera ---------- */
-const cam={stream:null,track:null,wake:null,step:0,cap:{},busy:false,raf:0,params:null,runs:[]};
+const cam={generation:0,stream:null,track:null,wake:null,step:0,cap:{},busy:false,raf:0,params:null,runs:[]};
 // a wall object with a known distance doesn't need the floor aim
 // you tape from your toes, but the phone is held out about an arm's reach in front of them
 function fromToes(p){if((mode==='dist'||mode==='wall')&&p.d>2*REACH){p.dTaped=p.d;p.d-=REACH}return p}
 const steps=()=>mode==='wall'&&cam.params&&cam.params.d>0?MODES.wall.steps.slice(1):MODES[mode].steps;
 $('#startBtn').onclick=async()=>{
+  if(!$('#vf').hidden)return;
   setupMsg('');
   const p={h0:phoneHeight(),d:parseFloat($(mode==='wall'?'#wIn':'#dIn').value),s:parseFloat($('#sIn').value)};
   if(mode==='wall'&&!(p.d>0))p.d=NaN;
@@ -1126,30 +1127,37 @@ $('#startBtn').onclick=async()=>{
   if(!(p.h0>0))return setupMsg(h0Exact?'Fill in how high you hold the phone (around 1.5 m for most people).':'Fill in your height in cm, like 165.');
   if(mode==='dist'&&!(p.d>0))return setupMsg('Fill in the distance to the building.');
   if(mode==='pair'&&!(p.s>0))return setupMsg('Fill in how far you\'ll walk back.');
+  const generation=++cam.generation;
   await askMotionPermission();
+  if(generation!==cam.generation)return;
   cam.params=p;cam.runs=[];$('#saveName').value='';
   // the camera opens no matter what; a sensor problem is shown on top of it
-  await openCamera();
+  await openCamera(generation);
+  if(generation!==cam.generation)return;
   cam.step=0;cam.cap={};$('#sheet').hidden=true;renderStep();
   cam.raf=requestAnimationFrame(hud);
-  await checkSensorInVF();
+  await checkSensorInVF(generation);
 };
-async function checkSensorInVF(){
+async function checkSensorInVF(generation=cam.generation){
   $('#sensorErr').hidden=true;$('#angDir').textContent='Looking for the tilt sensor…';
-  if(await ensureSensors()){return}
+  if(await ensureSensors()||generation!==cam.generation)return;
   $('#sensorErrMsg').textContent=sensorHelp;
   $('#sensorDiag').textContent=diag.length?'Details: '+diag.join(' · '):'';
   $('#sensorErr').hidden=false;
 }
-$('#sensorRetry').onclick=checkSensorInVF;
-async function openCamera(){
+$('#sensorRetry').onclick=()=>checkSensorInVF();
+async function openCamera(generation){
   $('#vf').hidden=false;document.body.classList.add('vf-open');
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw {name:'NoMediaDevices'};
-    cam.stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
-    const v=$('#cam');v.srcObject=cam.stream;await v.play().catch(()=>{});
-    cam.track=cam.stream.getVideoTracks()[0];$('#nocam').hidden=true;setupZoom();
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    if(generation!==cam.generation){stream.getTracks().forEach(t=>t.stop());return}
+    cam.stream=stream;
+    const v=$('#cam');v.srcObject=stream;await v.play().catch(()=>{});
+    if(generation!==cam.generation)return;
+    cam.track=stream.getVideoTracks()[0];$('#nocam').hidden=true;setupZoom();
   }catch(e){
+    if(generation!==cam.generation)return;
     const why=e&&e.name==='NotAllowedError'
       ?'Camera permission is blocked. Tap the icon on the left of the address bar › Permissions › Camera › Allow, then reload.'
       :e&&e.name==='NotReadableError'
@@ -1160,13 +1168,22 @@ async function openCamera(){
     $('#nocamMsg').textContent=why+' You can still measure: line up the top edge of your phone with the target.';
     $('#nocam').hidden=false;$('#zoom').innerHTML='';
   }
-  try{cam.wake=await navigator.wakeLock.request('screen')}catch(e){}
+  try{
+    const wake=await navigator.wakeLock.request('screen');
+    if(generation!==cam.generation){releaseWake(wake);return}
+    cam.wake=wake;
+  }catch(e){}
+}
+async function releaseWake(wake){
+  try{if(wake)await wake.release()}catch(e){}
 }
 function closeVF(){
+  // Permission, playback and wake-lock requests can all finish after this view is closed.
+  cam.generation++;
   cancelAnimationFrame(cam.raf);
   if(cam.stream)cam.stream.getTracks().forEach(t=>t.stop());
-  cam.stream=null;cam.track=null;
-  try{cam.wake&&cam.wake.release()}catch(e){}
+  cam.stream=null;cam.track=null;$('#cam').srcObject=null;
+  const wake=cam.wake;cam.wake=null;releaseWake(wake);
   $('#vf').hidden=true;document.body.classList.remove('vf-open');
 }
 function setupZoom(){
