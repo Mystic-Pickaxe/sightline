@@ -1113,7 +1113,7 @@ document.addEventListener('pointerdown',e=>{
 },{passive:true});
 
 /* ---------- camera ---------- */
-const cam={generation:0,stream:null,track:null,wake:null,step:0,cap:{},busy:false,raf:0,params:null,runs:[]};
+const cam={generation:0,stream:null,track:null,wake:null,step:0,cap:{},busy:false,ready:false,raf:0,params:null,runs:[]};
 // a wall object with a known distance doesn't need the floor aim
 // you tape from your toes, but the phone is held out about an arm's reach in front of them
 function fromToes(p){if((mode==='dist'||mode==='wall')&&p.d>2*REACH){p.dTaped=p.d;p.d-=REACH}return p}
@@ -1135,6 +1135,7 @@ $('#startBtn').onclick=async()=>{
   await openCamera(generation);
   if(generation!==cam.generation)return;
   cam.step=0;cam.cap={};$('#sheet').hidden=true;renderStep();
+  cam.ready=true;
   cam.raf=requestAnimationFrame(hud);
   await checkSensorInVF(generation);
 };
@@ -1180,6 +1181,8 @@ async function releaseWake(wake){
 function closeVF(){
   // Permission, playback and wake-lock requests can all finish after this view is closed.
   cam.generation++;
+  cam.ready=false;cam.busy=false;$('#shoot').classList.remove('hold');
+  clearTimeout(flashT);$('#flash').hidden=true;
   cancelAnimationFrame(cam.raf);
   if(cam.stream)cam.stream.getTracks().forEach(t=>t.stop());
   cam.stream=null;cam.track=null;$('#cam').srcObject=null;
@@ -1276,14 +1279,17 @@ function hud(){
   cam.raf=requestAnimationFrame(hud);
 }
 $('#shoot').onclick=async()=>{
-  if(cam.busy||!$('#sheet').hidden)return;
+  if(!cam.ready||cam.busy||!$('#sheet').hidden)return;
   if(!attached)return flash('The tilt sensor isn\'t working yet, so the angle can\'t be measured.');
+  const generation=cam.generation;
   cam.busy=true;const btn=$('#shoot');btn.classList.add('hold');$('#stepHint').textContent='Hold still… locking on';
   // like a real clinometer's auto-lock: after the tap wobble, keep the steadiest 1.2 s seen in the next few seconds
   await sleep(400);
+  if(generation!==cam.generation)return;
   const t0=performance.now();let best=null;
   while(performance.now()-t0<5000){
     await sleep(100);
+    if(generation!==cam.generation)return;
     const now=performance.now();if(now-t0<LOCK_MS)continue;
     const w=S.raw.filter(r=>r[0]>=now-LOCK_MS).map(r=>r[1]);
     if(w.length<8)continue;
@@ -1310,7 +1316,7 @@ $('#shoot').onclick=async()=>{
     else flash(`${SYM[st.k]} = ${f1(val)}° locked`,true);
   }
 };
-$('#vfUndo').onclick=()=>{if(cam.step>0){cam.step--;delete cam.cap[steps()[cam.step].k];renderStep()}};
+$('#vfUndo').onclick=()=>{if(!cam.busy&&cam.step>0){cam.step--;delete cam.cap[steps()[cam.step].k];renderStep()}};
 $('#vfClose').onclick=closeVF;
 let lastSol=null;
 // sensor offset we still expect: small after calibrating, about a degree or more without
