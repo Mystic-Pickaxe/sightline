@@ -951,7 +951,7 @@ function calc(){
 /* ---------- setup ---------- */
 // Tape mode uses two angles and a measured distance with no phone-height input.
 let mode=store.get('mode2','dist');
-function setMode(m){mode=m;store.set('mode2',m);$('#modeSeg .mode').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));$('[data-for]').forEach(e=>e.hidden=e.dataset.for!==m);h0Ui()}
+function setMode(m){mode=m;store.set('mode2',m);$$('#modeSeg .mode').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));$$('[data-for]').forEach(e=>e.hidden=e.dataset.for!==m);h0Ui()}
 $$('#modeSeg .mode').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 // most people know their height to the cm, but not their eye height. Your eyes sit about 11–12 cm
 // below the top of your head, and when you aim you hold the phone up in front of them
