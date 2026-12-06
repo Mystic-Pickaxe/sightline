@@ -118,6 +118,8 @@ async function trial(seed, mode, opts = {}) {
   let calOk = false;
   if (o.calibrate) calOk = await calibrate(env, t);
   app.setMode(mode);
+  // The simulator starts inside an already-open camera session.
+  if ('ready' in app.cam) app.cam.ready = true;
   const params = { h0: person.hTyped, d: NaN, s: NaN };
   const taped = () => (o.tapeFrom === 'phone' ? sc.D - person.reach : sc.D) * (1 + t.r.n(0, o.tapeErr));
   if (mode === 'dist' || (mode === 'wall' && sc.knownD)) params.d = taped();
