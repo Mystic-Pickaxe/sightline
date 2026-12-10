@@ -465,7 +465,7 @@ footer{text-align:center;color:var(--mute);font-size:12px;padding:12px 0 24px}
       </div>
       <div class="fields">
         <div class="field" id="c-h0Field"><label for="c-h0">Eye height (EB)</label><div class="inp"><input id="c-h0" type="number" inputmode="decimal" step="0.01" value="1.5"><span>m</span></div></div>
-        <div class="field" data-cfor="base"><label for="c-dep">Angle of depression to the bottom (α)</label><div class="inp"><input id="c-dep" type="number" inputmode="decimal" step="0.1" value="12"><span>°</span></div></div>
+        <div class="field" data-cfor="base"><label for="c-dep">Angle to the bottom (α; negative if above level)</label><div class="inp"><input id="c-dep" type="number" inputmode="decimal" step="0.1" value="12"><span>°</span></div></div>
         <div class="field" data-cfor="base"><label for="c-top">Angle of elevation to the top (θ)</label><div class="inp"><input id="c-top" type="number" inputmode="decimal" step="0.1" value="40"><span>°</span></div></div>
         <div class="field" data-cfor="dist"><label for="c-d">Distance from the building (DE)</label><div class="inp"><input id="c-d" type="number" inputmode="decimal" step="0.1" value="20"><span>m</span></div></div>
         <div class="field" data-cfor="dist"><label for="c-ddep">Angle of depression to the bottom (α)</label><div class="inp"><input id="c-ddep" type="number" inputmode="decimal" step="0.1" value="4"><span>°</span></div></div>
@@ -716,8 +716,8 @@ function solve(mode,p){
     // and a tilt sensor that reads a little off shifts both angles the same way, so most of it cancels
     keys=['dep','top'];
     if(!(p.d>0))return bad('Fill in the distance DE.');
-    if(!(a.dep>0.2&&a.dep<89))return bad('The angle of depression α has to be between 0° and 89°.');
-    if(!(a.top>-a.dep&&a.top<89.5))return bad('The top has to be higher than the bottom, and θ has to be less than 90°.');
+    if(!(Math.abs(a.dep)<89&&Math.abs(a.top)<89))return bad('Both angles must be between −89° and 89°.');
+    if(!(a.top>-a.dep))return bad('The top has to be higher than the bottom.');
     f=x=>{const eb=p.d*T(x.dep);return {d:p.d,eb,H:eb+p.d*T(x.top)}};
   }else if(mode==='pair'){
     keys=['a1','a2'];
@@ -761,7 +761,7 @@ function solve(mode,p){
     lines.push(['In right ΔDEA','tan θ = AE / DE  ⇒  AE = DE × tan θ',`= ${f2(r.d)} × tan ${f1(a.top)}° = ${f2(r.d)} × ${t('top')} = ${f2(AE)} m`]);
   }else if(mode==='dist'){
     const EB=r.eb,AEd=r.H-EB;
-    lines.push(['In right ΔDEB','tan α = EB / DE  ⇒  EB = DE × tan α',`= ${f2(p.d)} × tan ${f1(a.dep)}° = ${f2(p.d)} × ${t('dep')} = ${f2(EB)} m`]);
+    lines.push(['In right ΔDEB','tan α = EB / DE  ⇒  EB = DE × tan α',`= ${f2(p.d)} × tan ${f1(a.dep)}° = ${f2(p.d)} × ${t('dep')} = ${f2(EB)} m${EB<0?' (negative = bottom is above phone level)':''}`]);
     lines.push(['In right ΔDEA','tan θ = AE / DE  ⇒  AE = DE × tan θ',`= ${f2(p.d)} × tan ${f1(a.top)}° = ${f2(p.d)} × ${t('top')} = ${f2(AEd)} m${AEd<0?' (negative = below eye level)':''}`]);
     lines.push(['Height','AB = AE + EB = DE (tan θ + tan α)',`= ${f2(AEd)} + ${f2(EB)} = <b>${f2(r.H)} m</b>`]);
     return {ok:true,mode,H:r.H,d:r.d,err:Math.sqrt(v),errA:Math.sqrt(va),h0:EB,ang:a,keys,lines};
@@ -789,15 +789,34 @@ function predictEl(Z,D,h,b){
 }
 // which point each sighting looks at, and from which spot
 const AIM={dep:{z:'0',spot:0},top:{z:'H',spot:0},a1:{z:'H',spot:0},a2:{z:'H',spot:1},g2:{z:'0',spot:1,at:'s'},b1:{z:'low',spot:0},t1:{z:'hi',spot:0}};
+// With a measured distance, intersect both rays with the same vertical plane.
+function fitTape(p,caps,bSig){
+  const bottom=caps.find(c=>c.k==='dep'),top=caps.find(c=>c.k==='top');
+  const e0=bottom?.e,e1=top?.e;
+  if(!(p.d>0&&Math.abs(e0)<89&&Math.abs(e1)<89&&e1>e0))
+    return {ok:false,msg:'Use a positive distance and aim at the bottom, then the higher top. Avoid near-vertical angles.'};
+  const z=(d,e)=>{
+    const [dx,dz]=camAt(e);
+    return dz+(d-dx)*Math.tan(e*D2R);
+  };
+  const height=(d,a,b)=>z(d,b)-z(d,a);
+  const H=height(p.d,e0,e1),h=-z(p.d,e0);
+  if(!(H>0&&Number.isFinite(H)))return {ok:false,msg:'These angles don\'t fit together. Try again.'};
+  // A remaining calibration offset changes both readings together, not independently.
+  const sigma=(f,s)=>s*(f(0.0001)-f(-0.0001))/0.0002;
+  const errA=Math.hypot(sigma(t=>height(p.d,e0+t,e1),bottom.sd),sigma(t=>height(p.d,e0,e1+t),top.sd));
+  const err=Math.hypot(errA,sigma(t=>height(p.d+t,e0,e1),lenSig(p).d),sigma(t=>height(p.d,e0+t,e1+t),bSig));
+  return {ok:true,x:{H,d:p.d,h,b:0},err,errA};
+}
 function fit(mode,p,caps,bSig){
+  if(mode==='dist')return fitTape(p,caps,bSig);
   // caps: [{k, e (angle above level, + up), sd}]
   const names=['H','d','h','b'];if(mode==='wall')names.push('low');if(mode==='pair')names.push('s');
   const known=p.d>0,lsig=lenSig(p);
-  const priors=[['h',p.h0,mode==='dist'?0.3:lsig.h0],['b',0,bSig]];
+  const priors=[['h',p.h0,lsig.h0],['b',0,bSig]];
   if(known)priors.push(['d',p.d,lsig.d]);
   if(mode==='pair')priors.push(['s',p.s,lsig.s]);
-  // starting guess only: a bottom that reads just above level (sensor offset, far away) starts at 0.3°
-  const tb=solve(mode,{...p,ang:Object.fromEntries(caps.map(c=>[c.k,c.k==='dep'?Math.max(-c.e,mode==='dist'?0.3:-c.e):c.e])),sig:{}});
+  const tb=solve(mode,{...p,ang:Object.fromEntries(caps.map(c=>[c.k,c.k==='dep'?-c.e:c.e])),sig:{}});
   if(!tb.ok)return tb;
   let x={H:tb.H,d:tb.d,h:p.h0,b:0,low:tb.low,s:p.s};
   const zOf=(c,x)=>({'0':0,H:x.H,low:x.low,hi:x.low+x.H})[AIM[c.k].z];
@@ -930,9 +949,9 @@ function calc(){
 }
 
 /* ---------- setup ---------- */
-// tape mode is the default: one angle and a taped distance is the most accurate way
+// Tape mode uses two angles and a measured distance with no phone-height input.
 let mode=store.get('mode2','dist');
-function setMode(m){mode=m;store.set('mode2',m);$$('#modeSeg .mode').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));$$('[data-for]').forEach(e=>e.hidden=e.dataset.for!==m)}
+function setMode(m){mode=m;store.set('mode2',m);$$('#modeSeg .mode').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));$$('[data-for]').forEach(e=>e.hidden=e.dataset.for!==m);h0Ui()}
 $$('#modeSeg .mode').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 // most people know their height to the cm, but not their eye height. Your eyes sit about 11–12 cm
 // below the top of your head, and when you aim you hold the phone up in front of them
@@ -942,7 +961,7 @@ let h0Exact=store.get('h0exact',false);
 $('#tallIn').value=store.get('tall',165);
 $('#h0').value=store.get('h0','1.50');
 function h0Ui(){
-  $('#tallField').hidden=h0Exact;$('#h0Field').hidden=!h0Exact;
+  $('#tallField').hidden=mode==='dist'||h0Exact;$('#h0Field').hidden=mode==='dist'||!h0Exact;
   const h=phoneFromTall(parseFloat($('#tallIn').value)),g=$('#h0Guess');
   g.textContent=h>0?`Phone at about ${f2(h)} m`:'Type your height in cm';
   g.classList.remove('pop');void g.offsetWidth;g.classList.add('pop');
@@ -1124,7 +1143,7 @@ $('#startBtn').onclick=async()=>{
   const p={h0:phoneHeight(),d:parseFloat($(mode==='wall'?'#wIn':'#dIn').value),s:parseFloat($('#sIn').value)};
   if(mode==='wall'&&!(p.d>0))p.d=NaN;
   fromToes(p);
-  if(!(p.h0>0))return setupMsg(h0Exact?'Fill in how high you hold the phone (around 1.5 m for most people).':'Fill in your height in cm, like 165.');
+  if(mode!=='dist'&&!(p.h0>0))return setupMsg(h0Exact?'Fill in how high you hold the phone (around 1.5 m for most people).':'Fill in your height in cm, like 165.');
   if(mode==='dist'&&!(p.d>0))return setupMsg('Fill in the distance to the building.');
   if(mode==='pair'&&!(p.s>0))return setupMsg('Fill in how far you\'ll walk back.');
   const generation=++cam.generation;
@@ -1219,9 +1238,8 @@ function liveGuide(e){
   const st=steps()[cam.step];if(!st||e==null)return null;
   const k=st.k,p=cam.params,cap=cam.cap,floor=calibrated()?0.25:1,v=k==='dep'?-e:e,G=(t,c)=>({t,c});
   if(k==='dep'&&mode==='dist'){
-    if(!(v>-2))return G('▼ Aim down at the bottom','warn');
-    if(v<3)return G('It\'s far, the bottom is nearly level. Walk closer if you can','warn');
-    return v>50?G('Too close, step back a little','warn'):G(`If the dot is on the bottom: phone is ${f2(p.d*Math.tan(v*D2R))} m up`,'good');
+    if(!Number.isFinite(v)||Math.abs(v)>=89)return G('Avoid near-vertical angles','warn');
+    return Math.abs(v)>50?G('Very steep. Step back a little if you can','warn'):G('Aim at the bottom. Lock that angle before aiming at the top.','good');
   }
   if(k==='dep'){
     if(!(v>0.5))return G(`▼ Aim down at ${mode==='wall'?'the floor by the wall':'the bottom'}`,'warn');
@@ -1301,8 +1319,9 @@ $('#shoot').onclick=async()=>{
   const m=trimmedMean(best.xs),sd=best.sd;
   if(sd>0.5)return flash(`Too shaky (±${f1(sd)}°). Tuck your elbows in and try again.`);
   const st=steps()[cam.step],val=st.k==='dep'?-m:m;
-  if(st.k==='dep'&&!(val>(mode==='dist'?-2:0.2)))return flash('That\'s above eye level. The floor/bottom should be lower than your eye, so aim lower.');
-  if(st.k==='top'&&mode==='base'&&!(m>-cam.cap.dep.v))return flash('The top has to be higher than the bottom. Aim at the top.');
+  if(st.k==='dep'&&mode!=='dist'&&!(val>0.2))return flash('That\'s above eye level. The floor/bottom should be lower than your eye, so aim lower.');
+  if(mode==='dist'&&Math.abs(m)>=89)return flash('Avoid near-vertical angles. Step back and try again.');
+  if(st.k==='top'&&(mode==='base'||mode==='dist')&&!(m>-cam.cap.dep.v))return flash('The top has to be higher than the bottom. Aim at the top.');
   if((st.k==='a1'||st.k==='a2')&&!(val>0))return flash('Aim up at the top of the building.');
   if(st.k==='a2'&&!(val<cam.cap.a1.v))return flash('This angle should be smaller than the first one. Did you walk back, away from the building?');
   if(st.k==='b1'&&cam.cap.dep&&!(val>-cam.cap.dep.v))return flash('The bottom of the thing has to be above the floor. Aim at its bottom edge.');
@@ -1333,7 +1352,7 @@ function camSolve(m,p,capObj){
     const Z={'0':0,H:x.H,low:x.low,hi:x.low+x.H}[AIM[c.k].z],D=AIM[c.k].at==='s'?x.s-REACH:x.d+(AIM[c.k].spot?x.s:0);
     const a=Math.atan2(Z-x.h,D)*R2D;ang[c.k]=c.k==='dep'||c.k==='g2'?-a:a;
   }
-  const sol=solve(m,{h0:x.h,d:known||m==='dist'?x.d:NaN,s:x.s,ang,sig:{}});
+  const sol=solve(m,{h0:x.h,d:known||m==='dist'?x.d:NaN,dTaped:p.dTaped,s:x.s,ang,sig:{}});
   if(!sol.ok)return sol;
   return {...sol,H:x.H,d:x.d,low:x.low,h0:x.h,s:x.s,b:x.b,err:f.err,errA:f.errA,raw:capObj,keys:Object.keys(capObj)};
 }
